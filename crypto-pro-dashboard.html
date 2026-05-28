@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CryptoPro • Live Trading</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <style>
+    body { transition: all 0.3s; }
+    .price-up { animation: flashGreen 1s; }
+    .price-down { animation: flashRed 1s; }
+    @keyframes flashGreen { 0% { background: #22c55e33; } }
+    @keyframes flashRed { 0% { background: #ef444433; } }
+    .glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-950 text-white">
+  <div class="max-w-7xl mx-auto p-6">
+    <!-- Header -->
+    <div class="flex justify-between items-center mb-8">
+      <div class="flex items-center gap-3">
+        <h1 class="text-4xl font-bold bg-gradient-to-r from-green-400 to-blue-500 bg-clip-text text-transparent">
+          CryptoPro
+        </h1>
+        <span class="text-xs bg-green-500/20 text-green-400 px-3 py-1 rounded-full">LIVE</span>
+      </div>
+      
+      <div class="flex items-center gap-4">
+        <button onclick="toggleTheme()" id="themeBtn"
+                class="p-3 rounded-2xl bg-slate-800 hover:bg-slate-700 transition">
+          <i class="fas fa-moon text-xl"></i>
+        </button>
+        <input id="searchInput" 
+               onkeyup="searchCoin()"
+               type="text" 
+               placeholder="Cari coin... (bitcoin, ethereum)"
+               class="bg-slate-800 text-white px-6 py-3 rounded-3xl w-80 focus:outline-none focus:ring-2 focus:ring-blue-500">
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <!-- Main Chart -->
+      <div class="lg:col-span-8 bg-slate-900/70 glass rounded-3xl p-6 border border-slate-700">
+        <div class="flex justify-between mb-6">
+          <select id="symbolSelect" onchange="changeCoin()" 
+                  class="bg-slate-800 px-5 py-3 rounded-2xl text-xl font-bold">
+          </select>
+          
+          <div class="text-right">
+            <div id="currentPrice" class="text-5xl font-bold"></div>
+            <div id="priceChange" class="text-sm"></div>
+          </div>
+        </div>
+        <canvas id="priceChart" height="380"></canvas>
+      </div>
+
+      <!-- Portfolio -->
+      <div class="lg:col-span-4 bg-slate-900/70 glass rounded-3xl p-6 border border-slate-700">
+        <h3 class="text-xl font-bold mb-4 flex items-center gap-2">
+          <i class="fas fa-wallet"></i> Portfolio Kamu
+        </h3>
+        <div id="portfolioDisplay" class="space-y-4 mb-6"></div>
+        
+        <div class="bg-slate-800 rounded-2xl p-5">
+          <input id="tradeAmount" type="number" value="100" 
+                 class="w-full bg-slate-700 rounded-xl px-4 py-3 mb-4 focus:outline-none">
+          <div class="grid grid-cols-2 gap-4">
+            <button onclick="buyCrypto()" 
+                    class="bg-green-600 hover:bg-green-700 py-4 rounded-2xl font-bold text-lg transition">BUY</button>
+            <button onclick="sellCrypto()" 
+                    class="bg-red-600 hover:bg-red-700 py-4 rounded-2xl font-bold text-lg transition">SELL</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Signal & Info -->
+      <div class="lg:col-span-8 bg-slate-900/70 glass rounded-3xl p-6 border border-slate-700">
+        <div class="flex gap-6">
+          <div id="signalBox" class="flex-1 p-8 rounded-3xl text-center font-bold text-3xl"></div>
+          <div id="coinDetail" class="flex-1 bg-slate-800 rounded-3xl p-6 text-sm"></div>
+        </div>
+      </div>
+
+      <!-- Top Market -->
+      <div class="lg:col-span-4 bg-slate-900/70 glass rounded-3xl p-6 border border-slate-700">
+        <h3 class="font-bold mb-4">📊 Top 10 Market</h3>
+        <div id="topMarket" class="space-y-3 max-h-96 overflow-y-auto"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentCoin = { id: "bitcoin", symbol: "BTC", binance: "btcusdt" };
+    let prices = [];
+    let portfolio = { BTC: 0.12, ETH: 1.5, SOL: 25 };
+    let balance = 5420.75;
+    let chart, ws;
+
+    const coinList = [
+      { id: "bitcoin", symbol: "BTC", binance: "btcusdt" },
+      { id: "ethereum", symbol: "ETH", binance: "ethusdt" },
+      { id: "solana", symbol: "SOL", binance: "solusdt" },
+      { id: "binancecoin", symbol: "BNB", binance: "bnbusdt" },
+      { id: "ripple", symbol: "XRP", binance: "xrpusdt" },
+      { id: "cardano", symbol: "ADA", binance: "adausdt" }
+    ];
+
+    function toggleTheme() {
+      document.documentElement.classList.toggle('dark');
+      const isDark = document.documentElement.classList.contains('dark');
+      document.getElementById('themeBtn').innerHTML = isDark ? 
+        '<i class="fas fa-sun text-xl"></i>' : '<i class="fas fa-moon text-xl"></i>';
+    }
+
+    function initSelect() {
+      const select = document.getElementById("symbolSelect");
+      select.innerHTML = "";
+      coinList.forEach(coin => {
+        const opt = document.createElement("option");
+        opt.value = coin.id;
+        opt.textContent = `${coin.symbol}/USDT`;
+        if (coin.id === currentCoin.id) opt.selected = true;
+        select.appendChild(opt);
+      });
+    }
+
+    async function fetchCoinGecko() {
+      try {
+        const res = await fetch(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=${currentCoin.id}&price_change_percentage=24h`);
+        const data = await res.json();
+        const coin = data[0];
+
+        document.getElementById("coinDetail").innerHTML = `
+          <div class="space-y-3">
+            <div><strong>Rank:</strong> #${coin.market_cap_rank}</div>
+            <div><strong>Market Cap:</strong> $${(coin.market_cap/1e9).toFixed(2)}B</div>
+            <div><strong>Volume 24h:</strong> $${(coin.total_volume/1e9).toFixed(2)}B</div>
+            <div><strong>24h Change:</strong> <span class="${coin.price_change_percentage_24h > 0 ? 'text-green-500' : 'text-red-500'}">${coin.price_change_percentage_24h.toFixed(2)}%</span></div>
+          </div>
+        `;
+      } catch(e) {}
+    }
+
+    function connectWebSocket() {
+      if (ws) ws.close();
+      ws = new WebSocket(`wss://stream.binance.com:9443/ws/${currentCoin.binance}@kline_1m`);
+
+      ws.onmessage = (event) => {
+        const price = parseFloat(JSON.parse(event.data).k.c);
+        document.getElementById("currentPrice").textContent = "$" + price.toLocaleString();
+        prices.push(price);
+        if (prices.length > 100) prices.shift();
+        updateChart();
+        calculateSignal(price);
+      };
+    }
+
+    function initChart() {
+      chart = new Chart(document.getElementById("priceChart"), {
+        type: 'line',
+        data: { datasets: [{ label: 'Price', data: prices, borderColor: '#22c55e', tension: 0.3 }] },
+        options: { responsive: true, plugins: { legend: { display: false }}}
+      });
+    }
+
+    function updateChart() {
+      if (chart) chart.update("none");
+    }
+
+    function calculateSignal(price) {
+      const box = document.getElementById("signalBox");
+      if (prices.length < 15) return;
+
+      let gains = 0, losses = 0;
+      for (let i = 1; i < 14; i++) {
+        const diff = prices[prices.length-i] - prices[prices.length-i-1];
+        if (diff > 0) gains += diff; else losses -= diff;
+      }
+      const rsi = 100 - (100 / (1 + gains/losses || 1));
+      const ma = prices.slice(-20).reduce((a,b)=>a+b,0)/20;
+
+      let text = "NEUTRAL";
+      let color = "bg-slate-700";
+
+      if (rsi < 35 && price > ma) { text = "🟢 STRONG BUY"; color = "bg-green-600"; }
+      else if (rsi > 65 && price < ma) { text = "🔴 STRONG SELL"; color = "bg-red-600"; }
+      else if (rsi < 45) { text = "🟢 BUY"; color = "bg-green-500"; }
+      else if (rsi > 55) { text = "🔴 SELL"; color = "bg-red-500"; }
+
+      box.textContent = text;
+      box.className = `flex-1 p-8 rounded-3xl text-center font-bold text-3xl ${color}`;
+    }
+
+    function changeCoin() {
+      const id = document.getElementById("symbolSelect").value;
+      currentCoin = coinList.find(c => c.id === id) || coinList[0];
+      prices = [];
+      connectWebSocket();
+      fetchCoinGecko();
+    }
+
+    function searchCoin() {
+      const query = document.getElementById("searchInput").value.toLowerCase();
+      const filtered = coinList.filter(c => c.id.includes(query) || c.symbol.toLowerCase().includes(query));
+      // Untuk simplicity, kita pilih yang pertama
+      if (filtered.length > 0 && query) {
+        currentCoin = filtered[0];
+        document.getElementById("symbolSelect").value = currentCoin.id;
+        changeCoin();
+      }
+    }
+
+    function updatePortfolio() {
+      let html = `<div class="text-sm text-slate-400">Saldo: <span class="text-white font-bold">$${balance.toFixed(2)}</span></div>`;
+      Object.keys(portfolio).forEach(key => {
+        if (portfolio[key] > 0) {
+          html += `
+            <div class="flex justify-between bg-slate-800 p-4 rounded-2xl">
+              <span>${key}</span>
+              <span>${portfolio[key].toFixed(4)}</span>
+            </div>`;
+        }
+      });
+      document.getElementById("portfolioDisplay").innerHTML = html;
+    }
+
+    function buyCrypto() {
+      const amount = parseFloat(document.getElementById("tradeAmount").value);
+      if (amount > balance) return alert("Saldo tidak cukup!");
+      balance -= amount;
+      portfolio[currentCoin.symbol] = (portfolio[currentCoin.symbol] || 0) + (amount / 65000); // simulasi harga
+      updatePortfolio();
+    }
+
+    function sellCrypto() {
+      const amount = parseFloat(document.getElementById("tradeAmount").value);
+      if (!portfolio[currentCoin.symbol]) return alert("Tidak punya aset ini!");
+      balance += amount;
+      portfolio[currentCoin.symbol] -= 0.01; // simulasi
+      updatePortfolio();
+    }
+
+    // Load Top Market
+    async function loadTopMarket() {
+      try {
+        const res = await fetch("https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=10");
+        const data = await res.json();
+        const container = document.getElementById("topMarket");
+        container.innerHTML = "";
+        data.forEach(coin => {
+          const div = document.createElement("div");
+          div.className = "flex justify-between p-4 hover:bg-slate-800 rounded-2xl cursor-pointer";
+          div.innerHTML = `<span>${coin.symbol.toUpperCase()}</span><span class="${coin.price_change_percentage_24h > 0 ? 'text-green-500' : 'text-red-500'}">${coin.price_change_percentage_24h?.toFixed(1)}%</span>`;
+          div.onclick = () => {
+            currentCoin = coinList.find(c => c.id === coin.id) || coinList[0];
+            document.getElementById("symbolSelect").value = currentCoin.id;
+            changeCoin();
+          };
+          container.appendChild(div);
+        });
+      } catch(e) {}
+    }
+
+    // Initialize
+    window.onload = () => {
+      initSelect();
+      initChart();
+      connectWebSocket();
+      fetchCoinGecko();
+      updatePortfolio();
+      loadTopMarket();
+      setInterval(loadTopMarket, 60000);
+    };
+  </script>
+</body>
+</html>
